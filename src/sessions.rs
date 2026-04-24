@@ -16,6 +16,8 @@ pub struct SessionInfo {
     pub media_id: Option<String>,
     pub media_title: Option<String>,
     pub client_ip: String,
+    pub client_name: Option<String>,
+    pub position_secs: Option<f64>,
     pub last_seen: u64, // unix timestamp
 }
 
@@ -39,13 +41,15 @@ impl SessionRegistry {
         Self(Arc::new(Mutex::new(HashMap::new())))
     }
 
-    pub fn register(&self, session_id: String, client_ip: String) -> broadcast::Receiver<PlayerCommand> {
+    pub fn register(&self, session_id: String, client_ip: String, client_name: Option<String>) -> broadcast::Receiver<PlayerCommand> {
         let (tx, rx) = broadcast::channel(32);
         let info = SessionInfo {
             session_id: session_id.clone(),
             media_id: None,
             media_title: None,
             client_ip,
+            client_name,
+            position_secs: None,
             last_seen: now(),
         };
         self.0.lock().unwrap().insert(session_id, Session { info, tx });
@@ -56,6 +60,13 @@ impl SessionRegistry {
         if let Some(s) = self.0.lock().unwrap().get_mut(session_id) {
             s.info.media_id = Some(media_id.to_string());
             s.info.media_title = Some(media_title.to_string());
+            s.info.last_seen = now();
+        }
+    }
+
+    pub fn update_position(&self, session_id: &str, position_secs: f64) {
+        if let Some(s) = self.0.lock().unwrap().get_mut(session_id) {
+            s.info.position_secs = Some(position_secs);
             s.info.last_seen = now();
         }
     }
@@ -75,7 +86,7 @@ impl SessionRegistry {
     }
 
     pub fn list(&self) -> Vec<SessionInfo> {
-        let cutoff = now().saturating_sub(30); // 30s timeout
+        let cutoff = now().saturating_sub(600); // 10min timeout
         self.0.lock().unwrap()
             .values()
             .filter(|s| s.info.last_seen >= cutoff)

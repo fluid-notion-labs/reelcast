@@ -7,6 +7,9 @@ declare const Plyr: any;
 let sessionId: string | null = null;
 let eventSource: EventSource | null = null;
 
+const adjectives = ['quick', 'brave', 'happy', 'calm', 'bright', 'gentle', 'kind', 'wise', 'bold', 'free', 'noble', 'warm', 'cool', 'eager', 'fierce', 'jolly', 'lively', 'merry', 'proud', 'silly', 'swift', 'tender', 'zany'];
+const animals = ['fox', 'bear', 'wolf', 'eagle', 'hawk', 'lion', 'tiger', 'deer', 'owl', 'crow', 'swan', 'panda', 'koala', 'dolphin', 'whale', 'raven', 'heron', 'lynx', 'otter', 'seal'];
+
 function getOrCreateSessionId(): string {
   let id = sessionStorage.getItem('reelcast_session');
   if (!id) {
@@ -16,10 +19,23 @@ function getOrCreateSessionId(): string {
   return id;
 }
 
+function getOrCreateClientName(): string {
+  let name = sessionStorage.getItem('reelcast_client_name');
+  if (!name) {
+    const adj = adjectives[Math.floor(Math.random() * adjectives.length)];
+    const animal = animals[Math.floor(Math.random() * animals.length)];
+    const suffix = Math.random().toString(36).substring(2, 5);
+    name = `${adj}-${animal}-${suffix}`;
+    sessionStorage.setItem('reelcast_client_name', name);
+  }
+  return name;
+}
+
 function connectSession() {
   if (eventSource) return;
   sessionId = getOrCreateSessionId();
-  eventSource = new EventSource(`/events/${sessionId}`);
+  const clientName = getOrCreateClientName();
+  eventSource = new EventSource(`/events/${sessionId}?client_name=${encodeURIComponent(clientName)}`);
   eventSource.onmessage = (e) => {
     try {
       const cmd = JSON.parse(e.data);
@@ -27,7 +43,6 @@ function connectSession() {
     } catch {}
   };
   eventSource.onerror = () => {
-    // Reconnect after 3s
     eventSource?.close();
     eventSource = null;
     setTimeout(connectSession, 3000);
@@ -43,6 +58,23 @@ function reportPlaying(mediaId: string, title: string) {
   }).catch(() => {});
 }
 
+function reportPosition() {
+  if (!sessionId || !plyr) return;
+  fetch(`/position/${sessionId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ position: plyr.currentTime }),
+  }).catch(() => {});
+}
+
+let positionReporting = false;
+function startPositionReporting() {
+  if (positionReporting || !plyr) return;
+  positionReporting = true;
+  plyr.on('timeupdate', reportPosition);
+  plyr.on('seeked', reportPosition);
+}
+
 function handleRemoteCommand(cmd: { cmd: string; value?: number }) {
   if (!plyr) return;
   switch (cmd.cmd) {
@@ -53,7 +85,6 @@ function handleRemoteCommand(cmd: { cmd: string; value?: number }) {
     case 'seek':   plyr.currentTime = Math.max(0, plyr.currentTime + (cmd.value ?? 0)); break;
     case 'next':   playNext(); break;
     case 'prev':   playPrev(); break;
-    case 'fullscreen': plyr.fullscreen.toggle(); break;
   }
 }
 
@@ -149,6 +180,7 @@ function playAtIdx(idx: number) {
   plyr.on('ended', () => showUpNext());
   callbacks?.onQueueChange();
   reportPlaying(item.id, item.title);
+  startPositionReporting();
 }
 
 export function openPlayer(item: MediaItem, allItems: MediaItem[], cb: QueueCallbacks) {

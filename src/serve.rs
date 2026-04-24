@@ -50,6 +50,7 @@ pub fn router(state: AppState) -> Router {
         .route("/events/:session", get(sse_events))
         .route("/command/:session", post(send_command))
         .route("/playing/:session", post(update_playing))
+        .route("/position/:session", post(update_position))
         .fallback(get(serve_static))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
@@ -364,7 +365,9 @@ async fn serve_qr(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 async fn list_sessions(State(state): State<AppState>) -> impl IntoResponse {
-    Json(state.sessions.list())
+    let sessions = state.sessions.list();
+    tracing::debug!("list_sessions: {} active", sessions.len());
+    Json(sessions)
 }
 
 async fn update_playing(
@@ -374,7 +377,19 @@ async fn update_playing(
 ) -> impl IntoResponse {
     let media_id = body["media_id"].as_str().unwrap_or("");
     let media_title = body["media_title"].as_str().unwrap_or("");
+    tracing::debug!("update_playing: session={}, media={}", session, media_title);
     state.sessions.update_media(&session, media_id, media_title);
+    StatusCode::OK
+}
+
+async fn update_position(
+    State(state): State<AppState>,
+    Path(session): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    let position = body["position"].as_f64().unwrap_or(0.0);
+    tracing::debug!("update_position: session={}, pos={}", session, position);
+    state.sessions.update_position(&session, position);
     StatusCode::OK
 }
 
@@ -382,21 +397,39 @@ async fn sse_events(
     State(state): State<AppState>,
     Path(session): Path<String>,
     ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
     use axum::response::sse::{Event, KeepAlive, Sse};
     use tokio_stream::wrappers::BroadcastStream;
     use tokio_stream::StreamExt;
+    use tokio::time::{interval, Duration};
 
     let client_ip = addr.ip().to_string();
-    let rx = state.sessions.register(session.clone(), client_ip);
+    let client_name = params.get("client_name").cloned();
+    let rx = state.sessions.register(session.clone(), client_ip, client_name);
+    let sessions = state.sessions.clone();
+    let session_id = session.clone();
+    let session_for_heartbeat = session.clone();
+
+    tokio::spawn(async move {
+        let mut ticker = interval(Duration::from_secs(10));
+        loop {
+            ticker.tick().await;
+            sessions.heartbeat(&session_for_heartbeat);
+        }
+    });
 
     let stream = BroadcastStream::new(rx)
         .filter_map(|msg| match msg {
             Ok(cmd) => {
+                tracing::debug!("SSE sending cmd: {}", cmd.cmd);
                 let data = serde_json::to_string(&cmd).unwrap_or_default();
                 Some(Ok::<_, std::convert::Infallible>(Event::default().data(data)))
             }
-            Err(_) => None,
+            Err(e) => {
+                tracing::warn!("SSE error: {}", e);
+                None
+            }
         });
 
     Sse::new(stream).keep_alive(KeepAlive::default())
@@ -407,9 +440,14 @@ async fn send_command(
     Path(session): Path<String>,
     Json(cmd): Json<crate::sessions::PlayerCommand>,
 ) -> impl IntoResponse {
-    if state.sessions.send_command(&session, cmd) {
+    let sessions = state.sessions.list();
+    tracing::debug!("send_command: session={}, cmd={}, active_sessions={}", session, cmd.cmd, sessions.len());
+    let sent = state.sessions.send_command(&session, cmd.clone());
+    if sent {
+        tracing::debug!("broadcast sent to session {}", session);
         StatusCode::OK
     } else {
+        tracing::warn!("send_command: session {} not found", session);
         StatusCode::NOT_FOUND
     }
 }

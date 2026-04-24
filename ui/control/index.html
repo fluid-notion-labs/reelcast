@@ -48,6 +48,12 @@
     cursor: pointer; touch-action: manipulation; text-align: center;
   }
   .seek-btn:active { background: #2a2a2a; color: #fff; }
+
+  .seek-slider-row { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+  .seek-slider { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; background: #333; border-radius: 2px; outline: none; }
+  .seek-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; background: #f97316; border-radius: 50%; cursor: pointer; }
+  .seek-slider::-moz-range-thumb { width: 14px; height: 14px; background: #f97316; border-radius: 50%; cursor: pointer; border: none; }
+  .time-display { font-size: 0.7rem; color: #666; min-width: 45px; text-align: center; }
 </style>
 </head>
 <body>
@@ -71,6 +77,21 @@
 <script>
   let qrLoaded = false;
 
+  const adjectives = ['quick', 'brave', 'happy', 'calm', 'bright', 'gentle', 'kind', 'wise', 'bold', 'free', 'noble', 'warm', 'cool', 'eager', 'fierce', 'happy', 'jolly', 'lively', 'merry', 'proud', 'silly', 'swift', 'tender', 'zany'];
+  const animals = ['fox', 'bear', 'wolf', 'eagle', 'hawk', 'lion', 'tiger', 'deer', 'owl', 'crow', 'swan', 'panda', 'koala', 'dolphin', 'whale', 'raven', 'heron', 'lynx', 'otter', 'seal'];
+
+  function getClientName() {
+    let name = sessionStorage.getItem('reelcast_client_name');
+    if (!name) {
+      const adj = adjectives[Math.floor(Math.random() * adjectives.length)];
+      const animal = animals[Math.floor(Math.random() * animals.length)];
+      const suffix = Math.random().toString(36).substring(2, 5);
+      name = `${adj}-${animal}-${suffix}`;
+      sessionStorage.setItem('reelcast_client_name', name);
+    }
+    return name;
+  }
+
   async function showQr() {
     document.getElementById('qr-modal').classList.add('open');
     if (!qrLoaded) {
@@ -93,9 +114,12 @@
 
   function sessionCard(s) {
     const idle = !s.media_title;
+    const displayName = s.client_name || s.client_ip;
+    const pos = s.position_secs || 0;
+    const posStr = pos > 0 ? fmtTime(pos) : '';
     return `
     <div class="session-card ${idle ? '' : 'active'}">
-      <div class="session-ip">📺 ${s.client_ip}</div>
+      <div class="session-ip">📺 ${displayName}</div>
       <div class="session-title ${idle ? 'idle' : ''}">${s.media_title || 'Idle'}</div>
       <div class="controls">
         <button class="ctrl-btn" onclick="cmd('${s.session_id}','prev')" title="Previous">⏮</button>
@@ -106,11 +130,21 @@
       </div>
       <div class="seek-row">
         <button class="seek-btn" onclick="cmd('${s.session_id}','seek',-10)">« 10s</button>
-        <button class="seek-btn" onclick="cmd('${s.session_id}','fullscreen')">⛶ Full</button>
         <button class="seek-btn danger" onclick="cmd('${s.session_id}','stop')">■ Stop</button>
         <button class="seek-btn" onclick="cmd('${s.session_id}','seek',10)">10s »</button>
       </div>
+      <div class="seek-slider-row">
+        <input type="range" class="seek-slider" min="0" max="${pos > 0 ? pos + 300 : 600}" value="${pos}" onchange="cmd('${s.session_id}','seek',this.value - ${pos})" ontouchstart="this.dataset.start=${pos}" onchange="let delta=parseFloat(this.value)-parseFloat(this.dataset.start);cmd('${s.session_id}','seek',delta)">
+        <span class="time-display">${posStr}</span>
+      </div>
     </div>`;
+  }
+
+  function fmtTime(secs) {
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = Math.floor(secs % 60);
+    return h > 0 ? `${h}:${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}` : `${m}:${s.toString().padStart(2,'0')}`;
   }
 
   async function poll() {
