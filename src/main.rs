@@ -75,6 +75,7 @@ async fn main() -> anyhow::Result<()> {
         incoming_root,
         pool: pool.clone(),
         instance_name: Arc::new(instance_name),
+        uploads: sync::UploadRegistry::new(),
     };
 
     let state = AppState {

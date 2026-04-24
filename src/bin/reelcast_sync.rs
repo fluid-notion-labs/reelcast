@@ -13,6 +13,8 @@ mod discovery;
 mod cache;
 #[path = "sync_client/diff.rs"]
 mod diff;
+#[path = "sync_client/transfer.rs"]
+mod transfer;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -79,12 +81,54 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    info!("{} file(s) queued for upload:", pending.len());
-    for f in &pending {
-        info!("  {} ({} bytes)", f.relative_path.display(), f.size_bytes);
+    info!("{} file(s) queued for upload", pending.len());
+
+    // ── 4. Upload each file ───────────────────────────────────────────────────
+    let total_files = pending.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+
+    for (i, file) in pending.iter().enumerate() {
+        info!(
+            "[{}/{}] uploading: {} ({} bytes)",
+            i + 1, total_files,
+            file.relative_path.display(),
+            file.size_bytes,
+        );
+
+        let mut last_pct = 0u64;
+        let result = transfer::upload_file(
+            &server_url,
+            file,
+            &mut |sent, total| {
+                let pct = sent * 100 / total.max(1);
+                if pct >= last_pct + 10 {
+                    info!("  {}%", pct);
+                    last_pct = pct;
+                }
+            },
+        );
+
+        match result {
+            Ok(dest) => {
+                info!("  done → {}", dest);
+                succeeded += 1;
+            }
+            Err(e) => {
+                tracing::error!("  failed: {}", e);
+                failed += 1;
+            }
+        }
     }
 
-    info!("(Phase 3: chunked upload coming next)");
+    info!(
+        "sync complete — {} uploaded, {} failed",
+        succeeded, failed
+    );
+
+    if failed > 0 {
+        std::process::exit(1);
+    }
 
     Ok(())
 }
