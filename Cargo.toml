@@ -9,10 +9,15 @@ default = ["media-player", "svelte"]
 media-player = []
 vlc = []
 svelte = []  # build.rs runs npm run build in ui/svelte/, embedded via rust-embed
+sync-client = ["reqwest", "ratatui", "crossterm"]
 
 [[bin]]
 name = "reelcast"
 path = "src/main.rs"
+
+[[bin]]
+name = "reelcast-sync"
+path = "src/bin/reelcast_sync.rs"
 
 [dependencies]
 # Web
@@ -61,6 +66,16 @@ dirs-next = "2"
 rust-embed = { version = "8", features = ["debug-embed"] }
 mime_guess = "2"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+# Sync / discovery (server + client)
+mdns-sd = "0.11"
+blake3 = "1"
+
+# Sync client binary only
+ureq = { version = "2", features = ["json"] }
+reqwest = { version = "0.12", features = ["stream", "rustls-tls"], optional = true }
+ratatui = { version = "0.28", optional = true }
+crossterm = { version = "0.28", optional = true }
 
 [build-dependencies]
 # build.rs uses std only — no extra deps needed

@@ -28,10 +28,14 @@ pub struct AppState {
     pub media_cache: MediaCache,
     pub config: Arc<Config>,
     pub sessions: crate::sessions::SessionRegistry,
+    pub sync_state: crate::sync::SyncState,
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let sync_state = state.sync_state.clone();
+
+    // Main router — all routes parameterised on AppState
+    let main_router = Router::new()
         .route("/", get(index))
         .route("/media", get(list_media))
         .route("/search", get(search))
@@ -54,7 +58,14 @@ pub fn router(state: AppState) -> Router {
         .fallback(get(serve_static))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .with_state(state);
+
+    // Sync sub-router has its own SyncState, resolved to Router<()> — merge after
+    let sync_router = crate::sync::router(sync_state);
+
+    Router::new()
+        .merge(main_router)
+        .merge(sync_router)
 }
 
 /// Minimal HTTP router for VLC — file serving and playlists only, no TLS required
@@ -408,7 +419,6 @@ async fn sse_events(
     let client_name = params.get("client_name").cloned();
     let rx = state.sessions.register(session.clone(), client_ip, client_name);
     let sessions = state.sessions.clone();
-    let session_id = session.clone();
     let session_for_heartbeat = session.clone();
 
     tokio::spawn(async move {

@@ -1,6 +1,7 @@
 mod cache;
 mod qr;
 mod sessions;
+mod sync;
 mod ui;
 mod config;
 mod db;
@@ -59,11 +60,29 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
+    // mDNS-SD advertisement + UDP broadcast fallback
+    let instance_name = hostname();
+    let _mdns = sync::discovery::advertise(&instance_name, config.port, &instance_name);
+    sync::discovery::spawn_broadcast_beacon(config.port, instance_name.clone());
+
+    // Incoming directory: first library root / incoming
+    let incoming_root = config.library.first()
+        .map(|p| p.join("incoming"))
+        .unwrap_or_else(|| std::path::PathBuf::from("incoming"));
+    std::fs::create_dir_all(&incoming_root).ok();
+
+    let sync_state = sync::SyncState {
+        incoming_root,
+        pool: pool.clone(),
+        instance_name: Arc::new(instance_name),
+    };
+
     let state = AppState {
         pool,
         media_cache,
         config: Arc::new(config.clone()),
         sessions: sessions::SessionRegistry::new(),
+        sync_state,
     };
 
     log_ui_info();
@@ -98,6 +117,26 @@ async fn main() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .or_else(|_| {
+            let mut buf = [0u8; 64];
+            libc_hostname(&mut buf)
+        })
+        .unwrap_or_else(|_| "reelcast".to_string())
+}
+
+// Minimal gethostname without pulling in libc crate
+fn libc_hostname(buf: &mut [u8]) -> Result<String, std::env::VarError> {
+    extern "C" {
+        fn gethostname(name: *mut u8, len: usize) -> i32;
+    }
+    let ret = unsafe { gethostname(buf.as_mut_ptr(), buf.len()) };
+    if ret != 0 { return Err(std::env::VarError::NotPresent); }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    Ok(String::from_utf8_lossy(&buf[..end]).into_owned())
 }
 
 fn log_ui_info() {
