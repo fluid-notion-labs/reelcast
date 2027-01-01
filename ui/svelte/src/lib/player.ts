@@ -13,7 +13,7 @@ const animals = ['fox', 'bear', 'wolf', 'eagle', 'hawk', 'lion', 'tiger', 'deer'
 function getOrCreateSessionId(): string {
   let id = sessionStorage.getItem('reelcast_session');
   if (!id) {
-    id = crypto.randomUUID();
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     sessionStorage.setItem('reelcast_session', id);
   }
   return id;
